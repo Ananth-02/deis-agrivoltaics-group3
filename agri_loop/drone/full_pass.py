@@ -165,7 +165,11 @@ def plan(points: Optional[Dict[str, Any]], args: Any) -> Dict[str, Any]:
             pl = [q for q in (pot, _pos(points, "leaf")) if q]
             plant_far = max(direction * q[0] for q in pl) * direction if pl else far
             need = direction * (plant_far - takeoff[0]) + DEMO_PAST_PLANT_M
-        fence = (derived.get("fence") or {}).get("x")
+        fence = _arg(args, "fence_x") or (derived.get("fence") or {}).get("x")
+        if fence and not float(fence[0]) < float(fence[1]):
+            raise PlanError(f"the fence x {fence[0]} to {fence[1]} is not valid: corner_strip and corner_rig must be "
+                            "diagonally opposite corners. Redo them, or give --fence-x XMIN XMAX (0.2 m inside "
+                            "the walls)")
         room = None
         if fence:
             room = (fence[1] - takeoff[0]) if direction > 0 else (takeoff[0] - fence[0])
@@ -292,6 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--height", type=float, default=None, help="flight height above the floor, m")
     ap.add_argument("--direction", type=int, choices=[1, -1], default=None)
     ap.add_argument("--length", type=float, default=None, help="pass length, m")
+    ap.add_argument("--fence-x", type=float, nargs=2, default=None, metavar=("XMIN", "XMAX"),
+                    help="fence along x (0.2 m inside the walls), instead of the one derived from the corners")
     ap.add_argument("--home-tol", type=float, default=0.10, help="allowed distance from the planned take-off spot, m")
     ap.add_argument("--yes", action="store_true", help="do not wait for Enter")
     ap.add_argument("--out", default=os.path.join("data", "full_pass"))

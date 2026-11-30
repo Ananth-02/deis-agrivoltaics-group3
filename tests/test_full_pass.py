@@ -310,3 +310,13 @@ def test_plant_frames_lists_the_outbound_frames_within_the_grown_zone(tmp_path):
     got = plant_frames(str(c1), {"zone": [1.0, 1.2, -0.1, 0.1], "footprint": 0.25})
     # outbound x in [0.75, 1.45] -> t in [103.75, 107.25]: frames at 104..107 only (none from the return leg)
     assert got == ["f004.png", "f005.png", "f006.png", "f007.png"]
+
+
+
+def test_plan_refuses_corners_on_the_same_side_unless_the_fence_is_given():
+    pts = _points()
+    pts["derived"]["fence"] = {"x": [2.17, 1.81], "y": [-0.94, 1.15]}   # both corners at the far wall
+    with pytest.raises(PlanError, match="diagonally opposite"):
+        plan(pts, _args())
+    p = plan(pts, _args(fence_x=[-1.7, 1.6]))
+    assert p["length"] > 0
