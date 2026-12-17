@@ -299,6 +299,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--fence-x", type=float, nargs=2, default=None, metavar=("XMIN", "XMAX"),
                     help="fence along x (0.2 m inside the walls), instead of the one derived from the corners")
     ap.add_argument("--home-tol", type=float, default=0.10, help="allowed distance from the planned take-off spot, m")
+    ap.add_argument("--rest", choices=["flat", "tilted"], default="flat",
+                    help="panel resting position: flat (servo 90, the default) or tilted (servo 45); "
+                         "it turns vertical (servo 0) as the drone comes and back to rest afterwards")
     ap.add_argument("--yes", action="store_true", help="do not wait for Enter")
     ap.add_argument("--out", default=os.path.join("data", "full_pass"))
     return ap
@@ -309,7 +312,7 @@ def build_commands(a: Any, p: Dict[str, Any], run: str, fake: bool) -> Dict[str,
     gw = [py, "-m", "agri_loop.link.udp_nodes", "--role", "gateway", "--out", run,
           "--zone", *[str(v) for v in p["zone"]], "--lead-s", str(p["lead_s"]),
           "--footprint", str(p["footprint"]), "--angle-plant", "0"]
-    pa = [py, "-m", "agri_loop.link.panel_adapter", "--out", run] + (
+    pa = [py, "-m", "agri_loop.link.panel_adapter", "--out", run, "--rest", getattr(a, "rest", "tilted")] + (
         ["--fake-arduino"] if fake else ["--arduino", a.arduino])
     c1 = [py, "-m", "agri_loop.drone.c1_run", "--sim" if a.sim else "--fly", "--beacon", "127.0.0.1",
           "--height", str(p["fly_z"]), "--length", str(p["length"]), "--speed", str(p["speed"]),

@@ -5,6 +5,7 @@ from agri_loop.link.eventlog import EventLog
 from agri_loop.link.messages import (EVENT_ABORT, EVENT_APPROACH, EVENT_CLEARED, FSM_ACTUATING, FSM_FAULT, FSM_HOLD,
                                      FSM_IDLE_TRACK, FSM_RESTORE, MISSION_CROP_OCCLUSION, MISSION_PANEL_VIEW,
                                      Heartbeat, PanelEvent)
+from agri_loop.link import panel_adapter as pa
 from agri_loop.link.panel_adapter import FakeArduino, PanelAdapter
 
 
@@ -154,3 +155,69 @@ def test_a_failing_send_does_not_stop_the_adapter():
     ad.tick(1.5)                                          # counts as silence
     assert len(warns) == 1
     assert sum(e["ev"] == "arduino_send_error" for e in ad.log.events) == 1
+
+
+def _flat_adapter():
+    sent, states = [], []
+    cfg = pa.AdapterConfig(rest_cmd="Panel_inspection", go_to_rest_at_start=True)
+    ad = pa.PanelAdapter(states.append, sent.append, EventLog(), cfg, warn=lambda m: None, sleep=lambda s: None)
+    return ad, sent, states
+
+
+def test_flat_rest_goes_flat_at_start_and_after_cleared():
+    ad, sent, _ = _flat_adapter()
+    ad.tick(0.0)
+    assert sent[-1] == "Panel_inspection"                 # panel goes flat before the drone takes off
+    ad.on_event(PanelEvent(seq=1, t_send=1.0, panel_id=1, event_type=EVENT_APPROACH,
+                           mission_type=MISSION_CROP_OCCLUSION, target_angle_deg=0.0), 1.0)
+    ad.tick(1.1)
+    assert sent[-1] == "Plant_inspection"                 # vertical while the drone passes
+    ad.on_arduino("PLANT_INSPECTION,0", 1.2)
+    assert ad.ack_seq == 1
+    ad.on_event(PanelEvent(seq=2, t_send=5.0, panel_id=1, event_type=EVENT_CLEARED,
+                           mission_type=MISSION_CROP_OCCLUSION, target_angle_deg=0.0), 5.0)
+    ad.tick(5.1)
+    assert sent[-1] == "Panel_inspection" and ad.target == 90.0   # back to flat, not to 45
+    ad.on_arduino("PANEL_INSPECTION,90", 5.5)
+    assert ad.ack_seq == 2
+    assert ad.fsm_for("PANEL_INSPECTION", 90) == pa.FSM_IDLE_TRACK
+    assert ad.fsm_for("PANEL_INSPECTION", 60) == pa.FSM_RESTORE
+
+
+def test_flat_rest_fault_and_shutdown_go_flat():
+    ad, sent, _ = _flat_adapter()
+    ad.on_heartbeat(Heartbeat(seq=1, t_send=0.0), 0.0)
+    ad.on_event(PanelEvent(seq=1, t_send=0.0, panel_id=1, event_type=EVENT_APPROACH,
+                           mission_type=MISSION_CROP_OCCLUSION, target_angle_deg=0.0), 0.0)
+    ad.tick(2.0)                                           # heartbeat lost
+    assert ad.fault and ad.cmd == "Panel_inspection"
+    replies = [[], ["PANEL_INSPECTION,90"]]
+    assert ad.shutdown(lambda: replies.pop(0) if replies else [])
+    assert sent[-1] == "Panel_inspection"
+
+
+def test_unknown_rest_command_refused():
+    import pytest
+    with pytest.raises(ValueError):
+        pa.PanelAdapter(lambda s: None, lambda c: None, EventLog(), pa.AdapterConfig(rest_cmd="Sideways"))
+
+
+def test_time_test_with_fake_arduino_measures_flat_to_vertical():
+    fake = pa.FakeArduino(deg_per_s=90.0)                  # 90 degrees in 1 s
+    t = [0.0]
+
+    def clock():
+        return t[0]
+
+    def ask(cmd):
+        t[0] += 0.05
+        return fake.handle(cmd, t[0])
+    fake._t = 0.0
+    lines = []
+    res = pa.time_test(ask, "Panel_inspection", runs=2, clock=clock, out=lines.append)
+    assert len(res) == 2
+    for r in res:
+        assert r["ack_s"] is not None and r["ack_s"] < 0.2
+        assert 0.9 <= r["to_vertical_s"] <= 1.1             # 90 -> 0 at 90 deg/s
+        assert 0.9 <= r["back_s"] <= 1.1
+    assert "worst" in lines[-1]
