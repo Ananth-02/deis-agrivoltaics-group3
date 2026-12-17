@@ -79,7 +79,7 @@ def plan(points: Optional[Dict[str, Any]], args: Any) -> Dict[str, Any]:
         raise PlanError(f"--fov-deg {fov} must be between 0 and 180")
     fp_note = f"assumed {fp:.2f} m (give --fov-deg to size it from the geometry)"
     demo = bool(_arg(args, "demo", False))
-    passes = 2 if demo else int(_arg(args, "passes", 2))
+    passes = int(_arg(args, "passes", 2))
     home_tol = float(_arg(args, "home_tol", 0.10))
     if not speed > 0:
         raise PlanError("the speed must be above 0")
@@ -284,8 +284,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--fake-arduino", action="store_true", help="fake Arduino on localhost, real drone")
     ap.add_argument("--passes", type=int, default=2, help="even number, so the drone lands at the take-off spot")
     ap.add_argument("--demo", action="store_true",
-                    help="one pass out and back (2 passes): the panel opens on the way out only, the drone only "
-                         "has to get 0.10 m past the plant, the return leg does not tilt the panel")
+                    help="out and back (--passes 2 by default, --passes 10 for 5 times): the panel opens on the way "
+                         "out only, the drone only has to get 0.10 m past the plant, the return legs do not tilt "
+                         "the panel")
     ap.add_argument("--speed", type=float, default=0.2, help="pass speed, m/s")
     ap.add_argument("--lead-s", type=float, default=2.2, help="how far ahead the patch under the drone is predicted (comms + panel actuation), s")
     ap.add_argument("--footprint", type=float, default=FOOTPRINT_M,
@@ -454,9 +455,10 @@ def run_foreground(cmd: Sequence[str]) -> int:
             signal.signal(getattr(signal, name), h)
 
 
-def plant_frames(c1_dir: str, p: Dict[str, Any]) -> List[str]:
-    """Frame files recorded during outbound pass 0 while the drone was within the zone x-range grown by the
-    footprint. Frame times come from frames/index.csv, the drone x at those times from flight_log.csv."""
+def plant_frames(c1_dir: str, p: Dict[str, Any], i: int = 0) -> List[str]:
+    """Frame files recorded during pass i (0, 2, 4 ... are the outbound passes) while the drone was within the
+    zone x-range grown by the footprint. Frame times come from frames/index.csv, the drone x at those times
+    from flight_log.csv."""
     import csv
 
     import numpy as np
@@ -465,10 +467,10 @@ def plant_frames(c1_dir: str, p: Dict[str, Any]) -> List[str]:
     from .flightlog import load_flight_log
 
     events = EventLog.load(os.path.join(c1_dir, "events.jsonl"))
-    start = next((e for e in events if e["ev"] == "pass_start" and e.get("i") == 0), None)
-    end = next((e for e in events if e["ev"] == "pass_end" and e.get("i") == 0), None)
+    start = next((e for e in events if e["ev"] == "pass_start" and e.get("i") == i), None)
+    end = next((e for e in events if e["ev"] == "pass_end" and e.get("i") == i), None)
     if start is None or end is None:
-        raise ValueError("no complete pass 0 in the events")
+        raise ValueError(f"no complete pass {i} in the events")
     log = load_flight_log(os.path.join(c1_dir, "flight_log.csv"))
     t, x = np.asarray(log["t"], float), np.asarray(log["x"], float)
     ok = ~(np.isnan(t) | np.isnan(x))
@@ -491,11 +493,21 @@ def write_plant_frames(run: str, p: Dict[str, Any]) -> None:
     c1_dirs = sorted(d for d in glob.glob(os.path.join(run, "c1", "*")) if os.path.isdir(d))
     if not c1_dirs:
         return
-    files = plant_frames(c1_dirs[-1], p)
+    files, counts = [], []
+    for i in range(0, int(p.get("passes", 2)), 2):          # the outbound passes
+        try:
+            got = plant_frames(c1_dirs[-1], p, i)
+        except ValueError:
+            break                                           # the flight stopped before this pass
+        counts.append(len(got))
+        files += [os.path.join(c1_dirs[-1], "frames", n) for n in got]
+    if not counts:
+        raise ValueError("no complete pass 0 in the events")
     path = os.path.join(run, "plant_frames.txt")
     with open(path, "w", encoding="utf-8") as f:
-        f.write("".join(os.path.join(c1_dirs[-1], "frames", n) + "\n" for n in files))
-    print(f"  {len(files)} frames over the plant on the way out: {path}")
+        f.write("".join(line + "\n" for line in files))
+    print(f"  frames over the plant on the way out: {', '.join(map(str, counts))} (one number per outbound "
+          f"pass), listed in {path}")
 
 
 def report(run: str) -> None:

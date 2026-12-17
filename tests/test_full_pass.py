@@ -238,7 +238,7 @@ def test_plan_demo_fits_where_the_normal_mode_refuses():
     with pytest.raises(PlanError, match="cannot get past"):
         plan(pts, _args())
     p = plan(pts, _args(demo=True, passes=10))
-    assert p["demo"] and p["passes"] == 2
+    assert p["demo"] and p["passes"] == 10       # 5 times out and back, the panel opens on each way out
     # plant far edge is the pot/leaf at x = -1.0, 2.4 m from the take-off spot, + 0.10 m
     assert p["length"] == pytest.approx(2.5)
     assert not any("return passes" in w for w in p["warnings"])
